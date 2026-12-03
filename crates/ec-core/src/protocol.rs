@@ -360,39 +360,21 @@ fn rx_worker_loop(
     mut stream: TlsStream<TcpStream>,
     tx: mpsc::Sender<crate::netstack::ControlMessage>,
 ) -> EcResult<()> {
-    let mut retries = 0usize;
-    let mut buf = [0u8; 4096];
-
     loop {
-        match stream.read(&mut buf) {
-            Ok(0) => {
-                retries += 1;
-                stream = runtime.reopen_stream(StreamProfile::Rx, retries)?;
-                retries = 0;
-            }
-            Ok(n) => {
-                retries = 0;
-                if !should_forward_rx_payload(&buf[..n])? {
-                    continue;
-                }
-                if tx
-                    .send(crate::netstack::ControlMessage::TunnelPacket {
-                        packet: buf[..n].to_vec(),
-                    })
+        while let Some(packet) = rx_frame::read_frame(&mut stream)? {
+            if should_forward_rx_payload(&packet)?
+                && tx
+                    .send(crate::netstack::ControlMessage::TunnelPacket { packet })
                     .is_err()
-                {
-                    return Ok(());
-                }
-            }
-            Err(e) if is_wouldblock_or_timeout(&e) => continue,
-            Err(_) => {
-                retries += 1;
-                stream = runtime.reopen_stream(StreamProfile::Rx, retries)?;
-                retries = 0;
+            {
+                return Ok(());
             }
         }
+        stream = runtime.reopen_stream(StreamProfile::Rx, 1)?;
     }
 }
+
+mod rx_frame;
 
 fn should_forward_rx_payload(data: &[u8]) -> EcResult<bool> {
     match parse_native_control_frame(data) {
