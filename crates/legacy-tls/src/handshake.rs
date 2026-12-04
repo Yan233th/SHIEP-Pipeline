@@ -33,23 +33,27 @@ pub(crate) fn connect<S: Read + Write>(
     };
     let version = negotiated.version;
 
-    let certs = messages.next(&mut reader, &mut io, Some(version), None)?;
-    let certificates = certificates(message_body(&certs, 11)?)?;
-    config
-        .verifier
-        .verify(&certificates, config.server_name.as_deref())?;
-    let certificate =
-        x509_cert::Certificate::from_der(certificates[0]).map_err(|_| Error::Certificate)?;
-    let spki = certificate
-        .tbs_certificate
-        .subject_public_key_info
-        .to_der()
-        .map_err(|_| Error::Certificate)?;
-    let public_key = RsaPublicKey::from_public_key_der(&spki).map_err(|_| Error::Certificate)?;
-    if !(2048..=RsaPublicKey::MAX_SIZE).contains(&public_key.n().bits()) {
-        return Err(Error::Protocol("unsupported RSA certificate key size"));
-    }
-    transcript.update(&certs);
+    let public_key = {
+        let certs = messages.next(&mut reader, &mut io, Some(version), None)?;
+        let certificates = certificates(message_body(&certs, 11)?)?;
+        config
+            .verifier
+            .verify(&certificates, config.server_name.as_deref())?;
+        let certificate =
+            x509_cert::Certificate::from_der(certificates[0]).map_err(|_| Error::Certificate)?;
+        let spki = certificate
+            .tbs_certificate
+            .subject_public_key_info
+            .to_der()
+            .map_err(|_| Error::Certificate)?;
+        let public_key =
+            RsaPublicKey::from_public_key_der(&spki).map_err(|_| Error::Certificate)?;
+        if !(2048..=RsaPublicKey::MAX_SIZE).contains(&public_key.n().bits()) {
+            return Err(Error::Protocol("unsupported RSA certificate key size"));
+        }
+        transcript.update(&certs);
+        public_key
+    };
     let done = messages.next(&mut reader, &mut io, Some(version), None)?;
     if !message_body(&done, 14)?.is_empty() || !messages.pending.is_empty() {
         return Err(Error::Protocol("invalid ServerHelloDone"));
@@ -345,7 +349,8 @@ impl Messages {
                     return Err(Error::Protocol("TLS handshake message too large"));
                 }
                 if self.pending.len() >= len + 4 {
-                    return Ok(self.pending.drain(..len + 4).collect());
+                    let trailing = self.pending.split_off(len + 4);
+                    return Ok(std::mem::replace(&mut self.pending, trailing));
                 }
             }
             let (kind, wire_version, body) = reader.read(io)?;

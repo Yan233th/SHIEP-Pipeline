@@ -149,6 +149,30 @@ fn handshake_record_fragments_reassemble_at_every_boundary() {
 }
 
 #[test]
+fn fragmented_message_leaves_the_coalesced_next_message_buffered() {
+    let certificate = message(11, &vec![0xab; record::MAX_PLAINTEXT]).unwrap();
+    let done = message(14, &[]).unwrap();
+    let mut wire = Vec::new();
+    let (first, last) = certificate.split_at(record::MAX_PLAINTEXT);
+    record::write(&mut wire, 22, Version::Tls12, first).unwrap();
+    record::write(&mut wire, 22, Version::Tls12, &[last, &done].concat()).unwrap();
+
+    let mut reader = record::Reader::default();
+    let mut messages = Messages::default();
+    let mut input = wire.as_slice();
+    assert_eq!(
+        messages.next(&mut reader, &mut input, None, None).unwrap(),
+        certificate
+    );
+    assert!(input.is_empty());
+    assert_eq!(
+        messages.next(&mut reader, &mut input, None, None).unwrap(),
+        done
+    );
+    assert!(messages.pending.is_empty());
+}
+
+#[test]
 fn empty_oversized_and_out_of_order_handshake_records_are_rejected() {
     for (kind, body) in [
         (22, &b""[..]),
