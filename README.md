@@ -37,6 +37,7 @@ Other SOCKS5-capable clients and automation scripts can use the same listener. U
 - `--password` optional, VPN password; usable as an alternative to `SHIEP_PIPELINE_PASSWORD`, but not recommended because process arguments may be visible
 - `--bind` optional, local bind address, default `127.0.0.1:1080`
 - `--fallback` optional, fallback upstream proxy address
+- `-q`, `--quiet` optional, show only warnings and errors
 
 Example:
 
@@ -180,7 +181,7 @@ Debug builds expose an additional `--debug` flag:
 SHIEP_PIPELINE_PASSWORD='<PASSWORD>' cargo run --locked -p ec-cli -- --server '<VPN_SERVER>' --username '<USERNAME>' --debug
 ```
 
-Without the flag, debug builds use normal logging. With it, they also show TLS summaries, stream reconnect attempts, and raw abnormal protocol replies. The flag changes diagnostic output only. Release builds do not include it or the diagnostic strings.
+With `--debug`, logs also show TLS summaries, stream reconnect attempts, and raw abnormal protocol replies. The flag is mutually exclusive with `--quiet`. Release builds do not include `--debug` or the diagnostic strings.
 
 ### Validation
 

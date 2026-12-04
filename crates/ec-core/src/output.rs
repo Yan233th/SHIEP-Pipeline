@@ -1,7 +1,6 @@
 use anstyle::{Ansi256Color, Color, Style};
 use chrono::Local;
 use std::fmt::{Display, Formatter, Result as FmtResult};
-#[cfg(debug_assertions)]
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const COLOR_VALUE: u8 = 183;
@@ -24,6 +23,7 @@ const COLOR_SUCCESS: u8 = 34;
 const COLOR_WARN: u8 = 220;
 const COLOR_ERROR: u8 = 196;
 
+static QUIET: AtomicBool = AtomicBool::new(false);
 #[cfg(debug_assertions)]
 static DEBUG_ENABLED: AtomicBool = AtomicBool::new(false);
 
@@ -110,6 +110,10 @@ pub fn success(scope: Scope, message: impl Display) {
     log(Level::Success, scope, message);
 }
 
+pub fn set_quiet(quiet: bool) {
+    QUIET.store(quiet, Ordering::Relaxed);
+}
+
 #[cfg(debug_assertions)]
 pub fn set_debug_enabled(enabled: bool) {
     DEBUG_ENABLED.store(enabled, Ordering::Relaxed);
@@ -165,10 +169,9 @@ fn styled<T>(style: Style, value: T) -> Styled<T> {
 }
 
 fn log(level: Level, scope: Scope, message: impl Display) {
-    emit(level, scope, message);
-}
-
-fn emit(level: Level, scope: Scope, message: impl Display) {
+    if matches!(level, Level::Info | Level::Success) && QUIET.load(Ordering::Relaxed) {
+        return;
+    }
     let (year, short_date, clock) = timestamp_parts();
     let year_style = style_ansi256(COLOR_TS_YEAR);
     let short_date_style = style_ansi256(COLOR_TS_DATE);

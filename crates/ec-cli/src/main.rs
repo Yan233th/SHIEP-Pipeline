@@ -36,9 +36,18 @@ struct CliArgs {
     )]
     fallback_proxy: Option<String>,
 
+    #[arg(
+        short,
+        long,
+        help_heading = "Optional",
+        help = "Show only warnings and errors"
+    )]
+    quiet: bool,
+
     #[cfg(debug_assertions)]
     #[arg(
         long,
+        conflicts_with = "quiet",
         help_heading = "Debug",
         help = "Enable verbose protocol diagnostics"
     )]
@@ -47,6 +56,7 @@ struct CliArgs {
 
 fn main() {
     let args = parse_args();
+    output::set_quiet(args.quiet);
     output::info(
         Scope::App,
         format_args!(
