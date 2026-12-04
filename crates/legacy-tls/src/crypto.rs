@@ -58,35 +58,38 @@ pub(crate) fn prf(version: Version, secret: &[u8], label: &[u8], seed: &[u8], ou
     }
 }
 
-pub(crate) struct Transcript {
-    md5: Md5,
-    sha1: Sha1,
-    sha256: Sha256,
+pub(crate) enum Transcript {
+    Tls11(Md5, Sha1),
+    Tls12(Sha256),
 }
 
 impl Transcript {
-    pub(crate) fn new() -> Self {
-        Self {
-            md5: Md5::new(),
-            sha1: Sha1::new(),
-            sha256: Sha256::new(),
+    pub(crate) fn new(version: Version) -> Self {
+        match version {
+            Version::Tls11 => Self::Tls11(Md5::new(), Sha1::new()),
+            Version::Tls12 => Self::Tls12(Sha256::new()),
         }
     }
 
     pub(crate) fn update(&mut self, bytes: &[u8]) {
-        self.md5.update(bytes);
-        self.sha1.update(bytes);
-        self.sha256.update(bytes);
+        match self {
+            Self::Tls11(md5, sha1) => {
+                md5.update(bytes);
+                sha1.update(bytes);
+            }
+            Self::Tls12(sha256) => sha256.update(bytes),
+        }
     }
 
-    pub(crate) fn hash(&self, version: Version) -> Vec<u8> {
-        match version {
-            Version::Tls11 => {
-                let mut hash = self.md5.clone().finalize().to_vec();
-                hash.extend_from_slice(&self.sha1.clone().finalize());
+    pub(crate) fn hash(&self) -> Vec<u8> {
+        match self {
+            Self::Tls11(md5, sha1) => {
+                let mut hash = Vec::with_capacity(36);
+                hash.extend_from_slice(&md5.clone().finalize());
+                hash.extend_from_slice(&sha1.clone().finalize());
                 hash
             }
-            Version::Tls12 => self.sha256.clone().finalize().to_vec(),
+            Self::Tls12(sha256) => sha256.clone().finalize().to_vec(),
         }
     }
 }

@@ -107,8 +107,8 @@ fn reference_server_accepts_both_versions_ciphers_and_l3ip_full_handshakes() {
                     assert_eq!(stream.shutdown().unwrap(), ShutdownResult::Received);
                 });
                 let mut config = ClientConfig::new(Arc::new(NoCertificateVerification));
-                config.min_version = version;
-                config.max_version = version;
+                // A TLS 1.1 server selects the transcript hash below our offered maximum.
+                config.min_version = Version::Tls11;
                 config.encrypt_then_mac = offer_etm;
                 config.server_name = Some("legacy.example.test".into());
                 if marker {

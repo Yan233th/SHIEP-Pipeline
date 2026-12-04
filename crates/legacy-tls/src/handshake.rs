@@ -18,17 +18,19 @@ pub(crate) fn connect<S: Read + Write>(
     validate(config)?;
     let mut client_random = [0; 32];
     random(&mut client_random)?;
-    let hello = client_hello(config, &client_random)?;
-    let mut transcript = Transcript::new();
-    transcript.update(&hello);
-    record::write(&mut io, 22, config.max_version, &hello)?;
-    io.flush()?;
-
     let mut reader = record::Reader::default();
     let mut messages = Messages::default();
-    let hello = messages.next(&mut reader, &mut io, None, None)?;
-    let negotiated = server_hello(config, message_body(&hello, 2)?)?;
-    transcript.update(&hello);
+    let (negotiated, mut transcript) = {
+        let client = client_hello(config, &client_random)?;
+        record::write(&mut io, 22, config.max_version, &client)?;
+        io.flush()?;
+        let server = messages.next(&mut reader, &mut io, None, None)?;
+        let negotiated = server_hello(config, message_body(&server, 2)?)?;
+        let mut transcript = Transcript::new(negotiated.version);
+        transcript.update(&client);
+        transcript.update(&server);
+        (negotiated, transcript)
+    };
     let version = negotiated.version;
 
     let certs = messages.next(&mut reader, &mut io, Some(version), None)?;
@@ -72,7 +74,7 @@ pub(crate) fn connect<S: Read + Write>(
             version,
             premaster.as_ref(),
             b"extended master secret",
-            &transcript.hash(version),
+            &transcript.hash(),
             master.as_mut(),
         );
     } else {
@@ -116,7 +118,7 @@ pub(crate) fn connect<S: Read + Write>(
         version,
         master.as_ref(),
         b"client finished",
-        &transcript.hash(version),
+        &transcript.hash(),
         verify.as_mut(),
     );
     let finished = message(20, verify.as_ref())?;
@@ -137,7 +139,7 @@ pub(crate) fn connect<S: Read + Write>(
         version,
         master.as_ref(),
         b"server finished",
-        &transcript.hash(version),
+        &transcript.hash(),
         verify.as_mut(),
     );
     if !bool::from(verify.as_slice().ct_eq(body)) || !messages.pending.is_empty() {
