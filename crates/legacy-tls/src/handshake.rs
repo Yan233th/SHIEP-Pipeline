@@ -77,30 +77,23 @@ pub(crate) fn connect<S: Read + Write>(
         prf(
             version,
             premaster.as_ref(),
-            b"extended master secret",
-            &transcript.hash(),
+            &[b"extended master secret", &transcript.hash()],
             master.as_mut(),
         );
     } else {
-        let mut seed = client_random.to_vec();
-        seed.extend_from_slice(&negotiated.random);
         prf(
             version,
             premaster.as_ref(),
-            b"master secret",
-            &seed,
+            &[b"master secret", &client_random, &negotiated.random],
             master.as_mut(),
         );
     }
     let key_len = negotiated.suite.key_len();
     let mut key_block = Zeroizing::new(vec![0; 40 + 2 * key_len]);
-    let mut seed = negotiated.random.to_vec();
-    seed.extend_from_slice(&client_random);
     prf(
         version,
         master.as_ref(),
-        b"key expansion",
-        &seed,
+        &[b"key expansion", &negotiated.random, &client_random],
         &mut key_block,
     );
     let mut write_keys = record::Keys::new(
@@ -121,8 +114,7 @@ pub(crate) fn connect<S: Read + Write>(
     prf(
         version,
         master.as_ref(),
-        b"client finished",
-        &transcript.hash(),
+        &[b"client finished", &transcript.hash()],
         verify.as_mut(),
     );
     let finished = message(20, verify.as_ref())?;
@@ -142,8 +134,7 @@ pub(crate) fn connect<S: Read + Write>(
     prf(
         version,
         master.as_ref(),
-        b"server finished",
-        &transcript.hash(),
+        &[b"server finished", &transcript.hash()],
         verify.as_mut(),
     );
     if !bool::from(verify.as_slice().ct_eq(body)) || !messages.pending.is_empty() {

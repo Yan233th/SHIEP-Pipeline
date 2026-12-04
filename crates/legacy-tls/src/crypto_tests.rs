@@ -10,36 +10,38 @@ fn hex(value: &str) -> Vec<u8> {
 
 #[test]
 fn prfs_match_independent_openssl_vectors_including_odd_secret_split() {
-    let mut out = [0; 100];
-    prf(
+    let check = |version, secret: &[u8], seed: &[u8], expected: Vec<u8>| {
+        let (left, right) = seed.split_at(seed.len() / 2);
+        let mut out = vec![0; expected.len()];
+        for len in 0..=expected.len() {
+            out.fill(0xa5);
+            prf(
+                version,
+                secret,
+                &[b"test label", left, right],
+                &mut out[..len],
+            );
+            assert_eq!(&out[..len], &expected[..len], "{version:?}, len={len}");
+        }
+    };
+    check(
         Version::Tls12,
         &hex("9bbe436ba940f017b17652849a71db35"),
-        b"test label",
         &hex("a0ba9f936cda311827a6f796ffd5198c"),
-        &mut out,
-    );
-    assert_eq!(
-        out.as_slice(),
         hex(concat!(
             "e3f229ba727be17b8d122620557cd453c2aab21d07c3d495329b52d4e61edb5a",
             "6b301791e90d35c9c9a46b4e14baf9af0fa022f7077def17abfd3797c0564bab",
             "4fbc91666e9def9b97fce34f796789baa48082d122ee42c5a72e5a5110fff70187347b66"
-        ))
+        )),
     );
-    let mut out = [0; 64];
-    prf(
+    check(
         Version::Tls11,
         &[1, 2, 3, 4, 5],
-        b"test label",
         &[6, 7, 8, 9],
-        &mut out,
-    );
-    assert_eq!(
-        out.as_slice(),
         hex(concat!(
             "0c7c93613cbe6c21ad489f69df66e70bd36b6ae224ced4068cf3233f22b22b89",
             "1e479d55d161770e987bc416d74764dd6e970981577921d669803c1cf249471c"
-        ))
+        )),
     );
 }
 

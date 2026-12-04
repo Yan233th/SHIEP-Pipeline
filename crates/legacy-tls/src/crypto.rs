@@ -15,23 +15,29 @@ pub(crate) fn random(bytes: &mut [u8]) -> Result<(), Error> {
 
 macro_rules! p_hash {
     ($name:ident, $hash:ty) => {
-        fn $name(secret: &[u8], seed: &[u8], out: &mut [u8]) {
+        fn $name(secret: &[u8], label_seed: &[&[u8]], out: &mut [u8]) {
             let base = Hmac::<$hash>::new_from_slice(secret).expect("HMAC accepts any key length");
-            let mut mac = base.clone();
-            mac.update(seed);
-            let mut a = mac.finalize().into_bytes();
-            for chunk in out.chunks_mut(a.len()) {
-                let mut mac = base.clone();
-                mac.update(&a);
-                mac.update(seed);
+            let update_seed = |mac: &mut Hmac<$hash>| {
+                for part in label_seed {
+                    mac.update(part);
+                }
+            };
+            let mut chain = base.clone();
+            update_seed(&mut chain);
+            for chunk in out.chunks_mut(<$hash as Digest>::output_size()) {
+                let mut a = chain.finalize().into_bytes();
+                chain = base.clone();
+                chain.update(&a);
+                a.as_mut_slice().zeroize();
+                // HMAC keyed with the secret and fed A(i) is shared by both recurrences.
+                let mut mac = chain.clone();
+                update_seed(&mut mac);
                 let mut block = mac.finalize().into_bytes();
-                chunk.copy_from_slice(&block[..chunk.len()]);
+                for (dst, byte) in chunk.iter_mut().zip(&block) {
+                    *dst ^= byte;
+                }
                 block.as_mut_slice().zeroize();
-                let mut mac = base.clone();
-                mac.update(&a);
-                a = mac.finalize().into_bytes();
             }
-            a.as_mut_slice().zeroize();
         }
     };
 }
@@ -40,20 +46,14 @@ p_hash!(p_md5, Md5);
 p_hash!(p_sha1, Sha1);
 p_hash!(p_sha256, Sha256);
 
-pub(crate) fn prf(version: Version, secret: &[u8], label: &[u8], seed: &[u8], out: &mut [u8]) {
-    let mut input = Zeroizing::new(Vec::with_capacity(label.len() + seed.len()));
-    input.extend_from_slice(label);
-    input.extend_from_slice(seed);
+pub(crate) fn prf(version: Version, secret: &[u8], label_seed: &[&[u8]], out: &mut [u8]) {
+    out.fill(0);
     match version {
-        Version::Tls12 => p_sha256(secret, &input, out),
+        Version::Tls12 => p_sha256(secret, label_seed, out),
         Version::Tls11 => {
             let half = secret.len().div_ceil(2);
-            p_md5(&secret[..half], &input, out);
-            let mut sha = Zeroizing::new(vec![0; out.len()]);
-            p_sha1(&secret[secret.len() - half..], &input, &mut sha);
-            for (dst, other) in out.iter_mut().zip(sha.iter()) {
-                *dst ^= other;
-            }
+            p_md5(&secret[..half], label_seed, out);
+            p_sha1(&secret[secret.len() - half..], label_seed, out);
         }
     }
 }
