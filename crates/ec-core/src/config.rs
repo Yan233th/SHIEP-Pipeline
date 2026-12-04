@@ -1,6 +1,6 @@
 use crate::error::{EcError, EcResult};
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AppConfig {
     pub server: String,
     pub username: String,
@@ -115,7 +115,8 @@ mod tests {
             "127.0.0.1:1080".to_string(),
             None,
         )
-        .unwrap_err()
+        .err()
+        .expect("missing password should be rejected")
         .to_string();
 
         assert!(err.contains("--password"));

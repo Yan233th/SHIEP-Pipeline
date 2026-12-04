@@ -31,10 +31,14 @@ impl EasyConnectApp {
 
     fn login(&self) -> EcResult<String> {
         let twf_id = crate::auth::login(&self.config)?;
-        output::success(
-            Scope::Login,
-            format_args!("session id acquired: {}", output::value(twf_id.as_str())),
-        );
+        output::success(Scope::Login, "session acquired");
+        #[cfg(debug_assertions)]
+        if self.config.debug_enabled {
+            output::debug(
+                Scope::Login,
+                format_args!("debug: TWFID: {}", output::value(twf_id.escape_debug())),
+            );
+        }
         Ok(twf_id)
     }
 

@@ -181,7 +181,7 @@ Debug builds expose an additional `--debug` flag:
 SHIEP_PIPELINE_PASSWORD='<PASSWORD>' cargo run --locked -p ec-cli -- --server '<VPN_SERVER>' --username '<USERNAME>' --debug
 ```
 
-With `--debug`, logs also show TLS summaries, stream reconnect attempts, and raw abnormal protocol replies. The flag is mutually exclusive with `--quiet`. Release builds do not include `--debug` or the diagnostic strings.
+With `--debug`, logs also show the full TWFID session cookie, TLS summaries, stream reconnect attempts, and raw abnormal protocol replies. Redact the cookie before sharing a debug log. The flag is mutually exclusive with `--quiet`. Release builds do not include `--debug` or the diagnostic strings.
 
 ### Validation
 

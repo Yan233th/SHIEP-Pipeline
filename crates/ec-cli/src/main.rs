@@ -3,7 +3,7 @@ use ec_core::output::{self, Scope};
 use ec_core::{AppConfig, EasyConnectApp};
 use std::path::Path;
 
-#[derive(Debug, Parser)]
+#[derive(Parser)]
 #[command(name = "SHIEP-Pipeline")]
 #[command(about = "Minimal CLI-only EasyConnect pipeline")]
 struct CliArgs {
@@ -49,7 +49,7 @@ struct CliArgs {
         long,
         conflicts_with = "quiet",
         help_heading = "Debug",
-        help = "Enable verbose protocol diagnostics"
+        help = "Enable verbose protocol diagnostics, including the full TWFID session cookie"
     )]
     debug: bool,
 }
