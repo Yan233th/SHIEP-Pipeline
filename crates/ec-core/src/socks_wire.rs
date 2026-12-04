@@ -1,6 +1,6 @@
 use crate::endpoint::{ConnectTarget, TargetHost};
 use crate::error::{EcError, EcResult};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpStream};
 
 const SOCKS_VERSION_5: u8 = 0x05;
@@ -17,26 +17,43 @@ pub(crate) const SOCKS_REP_SUCCEEDED: u8 = 0x00;
 pub(crate) const SOCKS_REP_CMD_NOT_SUPPORTED: u8 = 0x07;
 const SOCKS_REP_ATYP_NOT_SUPPORTED: u8 = 0x08;
 
-pub(crate) fn negotiate_method(client: &mut TcpStream) -> EcResult<()> {
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum MethodNegotiation {
+    Accepted,
+    ClientClosed,
+    Incomplete,
+}
+
+pub(crate) fn negotiate_method(client: &mut TcpStream) -> EcResult<MethodNegotiation> {
     let mut head = [0u8; 2];
-    client
-        .read_exact(&mut head)
-        .map_err(|e| EcError::Runtime(format!("socks hello read failed: {e}")))?;
-    if head[0] != SOCKS_VERSION_5 {
-        return Err(EcError::Runtime("unsupported socks version".to_string()));
+    let mut filled = 0;
+    while filled < head.len() {
+        match client.read(&mut head[filled..]) {
+            Ok(0) if filled == 0 => return Ok(MethodNegotiation::ClientClosed),
+            Ok(0) => return Ok(MethodNegotiation::Incomplete),
+            Ok(_) if head[0] != SOCKS_VERSION_5 => {
+                return Err(EcError::Runtime("unsupported socks version".to_string()));
+            }
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(EcError::Runtime(format!("socks hello read failed: {e}"))),
+        }
     }
 
-    let n_methods = head[1] as usize;
-    let mut methods = vec![0u8; n_methods];
-    client
-        .read_exact(&mut methods)
-        .map_err(|e| EcError::Runtime(format!("socks methods read failed: {e}")))?;
+    let mut storage = [0; u8::MAX as usize];
+    let methods = &mut storage[..usize::from(head[1])];
+    if let Err(e) = client.read_exact(methods) {
+        return match e.kind() {
+            ErrorKind::UnexpectedEof => Ok(MethodNegotiation::Incomplete),
+            _ => Err(EcError::Runtime(format!("socks methods read failed: {e}"))),
+        };
+    }
 
     if methods.contains(&SOCKS_METHOD_NO_AUTH) {
         client
             .write_all(&[SOCKS_VERSION_5, SOCKS_METHOD_NO_AUTH])
             .map_err(|e| EcError::Runtime(format!("socks method reply failed: {e}")))?;
-        return Ok(());
+        return Ok(MethodNegotiation::Accepted);
     }
 
     client
@@ -195,13 +212,23 @@ pub(crate) struct SocksRequest {
 
 #[cfg(test)]
 mod tests {
-    use super::{ConnectTarget, SocksCommand, SocksRequest, read_socks_request};
+    use super::{
+        ConnectTarget, MethodNegotiation, SocksCommand, SocksRequest, negotiate_method,
+        read_socks_request,
+    };
     use crate::error::{EcResult, concise_error};
     use std::io::{Read, Write};
     use std::net::{Shutdown, TcpListener, TcpStream};
     use std::time::Duration;
 
     fn parse_request(request: &[u8]) -> (EcResult<SocksRequest>, Vec<u8>) {
+        exchange(request, read_socks_request)
+    }
+
+    fn exchange<T>(
+        request: &[u8],
+        handle: impl FnOnce(&mut TcpStream) -> EcResult<T>,
+    ) -> (EcResult<T>, Vec<u8>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         client
@@ -213,7 +240,7 @@ mod tests {
             .unwrap();
         client.write_all(request).unwrap();
         client.shutdown(Shutdown::Write).unwrap();
-        let result = read_socks_request(&mut server);
+        let result = handle(&mut server);
         drop(server);
         let mut reply = Vec::new();
         client.read_to_end(&mut reply).unwrap();
@@ -225,6 +252,70 @@ mod tests {
         request.extend_from_slice(domain);
         request.extend_from_slice(&443u16.to_be_bytes());
         request
+    }
+
+    #[test]
+    fn method_negotiation_distinguishes_unused_and_truncated_connections() {
+        let hello = [5, 3, 2, 1, 0];
+        for end in 0..=hello.len() {
+            let (result, reply) = exchange(&hello[..end], negotiate_method);
+            let expected = match end {
+                0 => MethodNegotiation::ClientClosed,
+                n if n == hello.len() => MethodNegotiation::Accepted,
+                _ => MethodNegotiation::Incomplete,
+            };
+            assert_eq!(result.unwrap(), expected, "hello length: {end}");
+            if end == hello.len() {
+                assert_eq!(reply, [5, 0]);
+            } else {
+                assert!(reply.is_empty(), "hello length: {end}");
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_method_negotiation_remains_an_error() {
+        for (hello, message, expected_reply) in [
+            (&[4][..], "unsupported socks version", &[][..]),
+            (&[4, 0][..], "unsupported socks version", &[][..]),
+            (
+                &[5, 0][..],
+                "client does not support no-auth method",
+                &[5, 0xff][..],
+            ),
+            (
+                &[5, 2, 1, 2][..],
+                "client does not support no-auth method",
+                &[5, 0xff][..],
+            ),
+        ] {
+            let (result, reply) = exchange(hello, negotiate_method);
+            assert_eq!(concise_error(result.unwrap_err()), message);
+            assert_eq!(reply, expected_reply);
+        }
+    }
+
+    #[test]
+    fn method_negotiation_timeout_is_not_a_client_close() {
+        for (hello, context) in [
+            (&[][..], "socks hello read failed:"),
+            (&[5][..], "socks hello read failed:"),
+            (&[5, 1][..], "socks methods read failed:"),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            client
+                .set_write_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let (mut server, _) = listener.accept().unwrap();
+            server
+                .set_read_timeout(Some(Duration::from_millis(100)))
+                .unwrap();
+            client.write_all(hello).unwrap();
+
+            let err = negotiate_method(&mut server).unwrap_err();
+            assert!(concise_error(err).starts_with(context));
+        }
     }
 
     #[test]

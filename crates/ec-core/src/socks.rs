@@ -3,8 +3,8 @@ use crate::error::{EcError, EcResult};
 use crate::output::{self, RouteKind, Scope};
 use crate::socks_proxy::FallbackProxy;
 use crate::socks_wire::{
-    SOCKS_REP_CMD_NOT_SUPPORTED, SOCKS_REP_GENERAL_FAILURE, SOCKS_REP_SUCCEEDED, SocksCommand,
-    negotiate_method, read_socks_request, write_reply,
+    MethodNegotiation, SOCKS_REP_CMD_NOT_SUPPORTED, SOCKS_REP_GENERAL_FAILURE, SOCKS_REP_SUCCEEDED,
+    SocksCommand, negotiate_method, read_socks_request, write_reply,
 };
 use std::fmt::Display;
 use std::io::{ErrorKind, Read, Write};
@@ -85,7 +85,18 @@ fn handle_client(
     mut client: TcpStream,
     fallback_proxy: Option<&FallbackProxy>,
 ) -> Result<(), ClientFailure> {
-    negotiate_method(&mut client).map_err(ClientFailure::Request)?;
+    match negotiate_method(&mut client).map_err(ClientFailure::Request)? {
+        MethodNegotiation::Accepted => {}
+        MethodNegotiation::ClientClosed => {
+            #[cfg(debug_assertions)]
+            output::debug(Scope::Req, "client closed before SOCKS handshake");
+            return Ok(());
+        }
+        MethodNegotiation::Incomplete => {
+            output::warn(Scope::Req, "client closed during SOCKS method negotiation");
+            return Ok(());
+        }
+    }
     let request = read_socks_request(&mut client).map_err(ClientFailure::Request)?;
     match request.command {
         SocksCommand::Connect => {
@@ -827,7 +838,10 @@ mod tests {
                     .unwrap();
                 match kind {
                     TestProxyKind::Socks5 => {
-                        crate::socks_wire::negotiate_method(&mut stream).unwrap();
+                        assert_eq!(
+                            crate::socks_wire::negotiate_method(&mut stream).unwrap(),
+                            crate::socks_wire::MethodNegotiation::Accepted
+                        );
                         crate::socks_wire::read_socks_request(&mut stream).unwrap();
                         crate::socks_wire::write_reply(&mut stream, 0x05).unwrap();
                     }
@@ -1277,6 +1291,31 @@ mod tests {
         client.read_exact(&mut command_reply).unwrap();
         assert_eq!(command_reply[1], 0x07);
         assert!(server.join().unwrap().is_ok());
+    }
+
+    #[test]
+    fn closed_socks_greetings_end_before_request_handling() {
+        for hello in [&[][..], &[5][..], &[5, 2][..], &[5, 2, 0][..]] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            client
+                .set_write_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let (server, _) = listener.accept().unwrap();
+            server
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            client.write_all(hello).unwrap();
+            client.shutdown(Shutdown::Write).unwrap();
+
+            assert!(handle_client(server, None).is_ok());
+            let mut reply = Vec::new();
+            client.read_to_end(&mut reply).unwrap();
+            assert!(reply.is_empty());
+        }
     }
 
     #[test]
