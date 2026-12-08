@@ -659,22 +659,17 @@ fn pump_uplink_reads(socket: &mut tcp::Socket, conn: &mut ConnectionState) {
         return;
     }
     if !conn.receive_pending && socket.can_recv() {
-        let mut buf = [0u8; RECEIVE_CHUNK_SIZE];
-        match socket.recv_slice(&mut buf) {
-            Ok(0) => {}
-            Ok(n) => {
-                if conn
-                    .uplink
-                    .send(Ok(TunnelTcpRead::Data(buf[..n].to_vec())))
-                    .is_err()
-                {
-                    conn.aborted = true;
-                    socket.abort();
-                    return;
-                }
-                conn.receive_pending = true;
+        let mut chunk = vec![0; socket.recv_queue().min(RECEIVE_CHUNK_SIZE)];
+        if let Ok(n) = socket.recv_slice(&mut chunk)
+            && n > 0
+        {
+            chunk.truncate(n);
+            if conn.uplink.send(Ok(TunnelTcpRead::Data(chunk))).is_err() {
+                conn.aborted = true;
+                socket.abort();
+                return;
             }
-            Err(_) => {}
+            conn.receive_pending = true;
         }
     }
     // EOF belongs to the receive half; the peer may still be waiting for our data.
