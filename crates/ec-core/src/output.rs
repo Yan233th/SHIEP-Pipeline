@@ -1,5 +1,5 @@
 use anstyle::{Ansi256Color, Color, Style};
-use chrono::Local;
+use chrono::{Local, NaiveDateTime};
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -172,36 +172,33 @@ fn log(level: Level, scope: Scope, message: impl Display) {
     if matches!(level, Level::Info | Level::Success) && QUIET.load(Ordering::Relaxed) {
         return;
     }
-    let (year, short_date, clock) = timestamp_parts();
-    let year_style = style_ansi256(COLOR_TS_YEAR);
-    let short_date_style = style_ansi256(COLOR_TS_DATE);
-    let clock_style = style_ansi256(COLOR_TS_CLOCK);
+    let timestamp = Timestamp(Local::now().naive_local());
     let scope_style = scope.style();
     match level {
         Level::Info => {
             anstream::eprintln!(
-                "{year_style}{year}{year_style:#}{short_date_style}{short_date}{short_date_style:#}{clock_style}{clock}{clock_style:#} {scope_style}[{}]{scope_style:#} {message}",
+                "{timestamp} {scope_style}[{}]{scope_style:#} {message}",
                 scope.label()
             );
         }
         Level::Success => {
             let ok_style = style_ansi256(COLOR_SUCCESS);
             anstream::eprintln!(
-                "{year_style}{year}{year_style:#}{short_date_style}{short_date}{short_date_style:#}{clock_style}{clock}{clock_style:#} {scope_style}[{}]{scope_style:#} {ok_style}✓ {message}{ok_style:#}",
+                "{timestamp} {scope_style}[{}]{scope_style:#} {ok_style}✓ {message}{ok_style:#}",
                 scope.label()
             );
         }
         Level::Warn => {
             let warn_style = style_ansi256(COLOR_WARN);
             anstream::eprintln!(
-                "{year_style}{year}{year_style:#}{short_date_style}{short_date}{short_date_style:#}{clock_style}{clock}{clock_style:#} {scope_style}[{}]{scope_style:#} {warn_style}WARN:{warn_style:#} {message}",
+                "{timestamp} {scope_style}[{}]{scope_style:#} {warn_style}WARN:{warn_style:#} {message}",
                 scope.label(),
             );
         }
         Level::Error => {
             let err_style = style_ansi256(COLOR_ERROR);
             anstream::eprintln!(
-                "{year_style}{year}{year_style:#}{short_date_style}{short_date}{short_date_style:#}{clock_style}{clock}{clock_style:#} {scope_style}[{}]{scope_style:#} {err_style}ERROR:{err_style:#} {message}",
+                "{timestamp} {scope_style}[{}]{scope_style:#} {err_style}ERROR:{err_style:#} {message}",
                 scope.label(),
             );
         }
@@ -212,11 +209,34 @@ fn style_ansi256(code: u8) -> Style {
     Style::new().fg_color(Some(Color::Ansi256(Ansi256Color(code))))
 }
 
-fn timestamp_parts() -> (String, String, String) {
-    let now = Local::now().naive_local();
-    (
-        now.format("%Y/").to_string(),
-        now.format("%m/%d").to_string(),
-        now.format(" %H:%M:%S%.3f").to_string(),
-    )
+struct Timestamp(NaiveDateTime);
+
+impl Display for Timestamp {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        for (color, format) in [
+            (COLOR_TS_YEAR, "%Y/"),
+            (COLOR_TS_DATE, "%m/%d"),
+            (COLOR_TS_CLOCK, " %H:%M:%S%.3f"),
+        ] {
+            let style = style_ansi256(color);
+            write!(f, "{style}")?;
+            self.0.format(format).write_to(f)?;
+            write!(f, "{style:#}")?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timestamp_preserves_colored_segments_and_millisecond_precision() {
+        let time = "2026-01-02T03:04:05.006789".parse().unwrap();
+        assert_eq!(
+            Timestamp(time).to_string(),
+            "\x1b[38;5;240m2026/\x1b[0m\x1b[38;5;244m01/02\x1b[0m\x1b[38;5;247m 03:04:05.006\x1b[0m"
+        );
+    }
 }
