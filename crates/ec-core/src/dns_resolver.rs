@@ -49,7 +49,7 @@ struct CacheEntry {
     expires_at: Instant,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct LookupCacheEntry {
     aliases: Vec<String>,
     ips: Vec<Ipv4Addr>,
@@ -447,8 +447,8 @@ fn lookup_cache_get(key: &str) -> Option<(Vec<String>, Vec<Ipv4Addr>)> {
         Err(_) => return None,
     };
     let now = Instant::now();
-    match guard.get(key).cloned() {
-        Some(entry) if entry.expires_at > now => Some((entry.aliases, entry.ips)),
+    match guard.get(key) {
+        Some(entry) if entry.expires_at > now => Some((entry.aliases.clone(), entry.ips.clone())),
         Some(_) => {
             guard.remove(key);
             None
