@@ -172,7 +172,8 @@ fn log(level: Level, scope: Scope, message: impl Display) {
     if matches!(level, Level::Info | Level::Success) && QUIET.load(Ordering::Relaxed) {
         return;
     }
-    let timestamp = Timestamp(Local::now().naive_local());
+    // Buffer the timestamp so its individual fields don't each write to stderr.
+    let timestamp = Timestamp(Local::now().naive_local()).to_string();
     let scope_style = scope.style();
     match level {
         Level::Info => {
