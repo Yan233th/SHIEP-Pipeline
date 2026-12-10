@@ -644,17 +644,22 @@ fn open_reply_waits_for_the_tcp_handshake() {
 fn slow_reader_bounds_download_buffering_and_resumes_without_loss() {
     let mut rig = Rig::new();
     rig.establish();
-    let chunk = vec![0x5a; RECEIVE_CHUNK_SIZE];
+    let payload: Vec<u8> = (0u32..)
+        .flat_map(u32::to_le_bytes)
+        .take(3 * SOCKET_BUFFER_CAPACITY)
+        .collect();
     let mut admitted = 0;
     for _ in 0..256 {
+        let unsent = &payload[admitted..];
         admitted += rig
             .sockets
             .get_mut::<tcp::Socket>(rig.server)
-            .send_slice(&chunk)
+            .send_slice(&unsent[..unsent.len().min(RECEIVE_CHUNK_SIZE)])
             .unwrap();
         rig.steps(8);
     }
     // Include the peer's send buffer: it must stop admitting new data as our window closes.
+    assert!(admitted >= 2 * RECEIVE_CHUNK_SIZE);
     assert!(admitted <= 2 * SOCKET_BUFFER_CAPACITY + RECEIVE_CHUNK_SIZE);
     let first = received_data(rig.opened.as_ref().unwrap().uplink_rx.try_recv().unwrap());
     assert!(first.len() <= RECEIVE_CHUNK_SIZE);
@@ -676,7 +681,10 @@ fn slow_reader_bounds_download_buffering_and_resumes_without_loss() {
                 .flat_map(received_data),
         );
     }
-    assert_eq!(received, vec![0x5a; admitted]);
+    assert_eq!(received.len(), admitted);
+    for (offset, (actual, expected)) in received.iter().zip(&payload).enumerate() {
+        assert_eq!(actual, expected, "download byte {offset}");
+    }
 }
 
 #[test]
