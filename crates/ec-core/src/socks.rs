@@ -19,7 +19,7 @@ pub(crate) fn serve(bind_addr: &str, fallback_proxy: Option<FallbackProxy>) -> E
     let normalized = normalize_bind_addr(bind_addr);
     let listener = TcpListener::bind(&normalized)
         .map_err(|e| EcError::Runtime(format!("socks bind failed on {bind_addr}: {e}")))?;
-    log_socks_startup(normalized.as_str(), fallback_proxy.as_ref());
+    log_socks_startup(&listener, fallback_proxy.as_ref());
     spawn_accept_loop(listener, fallback_proxy);
 
     let _reason = crate::runtime_state::wait_fatal_reason();
@@ -34,7 +34,7 @@ fn normalize_bind_addr(bind_addr: &str) -> String {
     }
 }
 
-fn log_socks_startup(bind_addr: &str, fallback_proxy: Option<&FallbackProxy>) {
+fn log_socks_startup(listener: &TcpListener, fallback_proxy: Option<&FallbackProxy>) {
     if let Some(proxy) = fallback_proxy {
         output::info(
             Scope::App,
@@ -43,10 +43,16 @@ fn log_socks_startup(bind_addr: &str, fallback_proxy: Option<&FallbackProxy>) {
     } else {
         output::info(Scope::App, "fallback: direct");
     }
-    output::info(
-        Scope::App,
-        format_args!("listening on {}", output::value(bind_addr)),
-    );
+    match listener.local_addr() {
+        Ok(addr) => output::info(
+            Scope::App,
+            format_args!("listening on {}", output::value(addr)),
+        ),
+        Err(err) => output::warn(
+            Scope::App,
+            format_args!("listener bound, local address unavailable: {err}"),
+        ),
+    }
 }
 
 fn spawn_accept_loop(listener: TcpListener, fallback_proxy: Option<FallbackProxy>) {
