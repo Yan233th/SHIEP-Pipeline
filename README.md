@@ -1,3 +1,5 @@
+
+
 # SHIEP-Pipeline
 
 SHIEP-Pipeline is a **minimal Rust CLI-only EasyConnect client for SHIEP**.
@@ -31,7 +33,7 @@ Other SOCKS5-capable clients and automation scripts can use the same listener. U
 
 ## CLI Arguments
 
-- `--server` required, VPN server address
+- `--server` required, VPN server address (`host`, `host:port`, or `https://host[:port]`); default port `443`
 - `--username` required, username
 - `SHIEP_PIPELINE_PASSWORD` required unless `--password` is provided
 - `--password` optional, VPN password; usable as an alternative to `SHIEP_PIPELINE_PASSWORD`, but not recommended because process arguments may be visible
